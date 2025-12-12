@@ -43,10 +43,7 @@ from helpers.DopplerAlgo import *
 # Presentation
 # -------------------------------------------------
 class Draw:
-    # Represents drawing for example
-    #
-    # Draw is done for each antenna, and each antenna is represented for
-    # other subplot
+    # Represents drawing for example: one subplot per antenna.
 
     def __init__(self, max_speed_m_s, max_range_m, num_ant):
         # max_range_m:   maximum supported range
@@ -64,21 +61,23 @@ class Draw:
             ncols=num_ant,
             figsize=((num_ant + 1) // 2, 2)
         )
+
+        # Normalize ax to always be a list for easy iteration
         if num_ant == 1:
             self._ax = [ax]
         else:
-            self._ax = ax
+            self._ax = list(ax)
 
         self._fig.canvas.manager.set_window_title("Doppler")
         self._fig.set_size_inches(3 * num_ant + 1, 3 + 1 / num_ant)
         self._fig.canvas.mpl_connect('close_event', self.close)
         self._is_window_open = True
 
+        self._colorbar = None
+
     def _draw_first_time(self, data_all_antennas):
         # First time draw.
-        # It computes minimal, maximum value and draws data for all antennas
-        # in same scale.
-        # data_all_antennas: array of raw data for each antenna
+        # It computes global min/max and draws all antennas in same scale.
 
         minmin = min([np.min(data) for data in data_all_antennas])
         maxmax = max([np.max(data) for data in data_all_antennas])
@@ -91,35 +90,36 @@ class Draw:
                 vmax=maxmax,
                 cmap='hot',
                 extent=(
-                    -self._max_speed_m_s,
+                    -self._max_speed_m_s,   # x: velocity
                     self._max_speed_m_s,
-                    0,
+                    0,                      # y: distance
                     self._max_range_m
                 ),
                 origin='lower'
             )
             self._h.append(h)
 
+            # Axis labels and titles are useful for live viewing;
+            # they will be stripped out when saving images for ML.
             self._ax[i_ant].set_xlabel("velocity (m/s)")
             self._ax[i_ant].set_ylabel("distance (m)")
             self._ax[i_ant].set_title("antenna #" + str(i_ant))
 
         self._fig.subplots_adjust(right=0.8)
         cbar_ax = self._fig.add_axes([0.85, 0.0, 0.03, 1])
-        cbar = self._fig.colorbar(self._h[0], cax=cbar_ax)
-        cbar.ax.set_ylabel("magnitude (dB)")
+        self._colorbar = self._fig.colorbar(self._h[0], cax=cbar_ax)
+        self._colorbar.ax.set_ylabel("magnitude (dB)")
 
     def _draw_next_time(self, data_all_antennas):
-        # data_all_antennas: array of raw data for each antenna
+        # Update existing images with new data.
         for i_ant in range(self._num_ant):
             data = data_all_antennas[i_ant]
             self._h[i_ant].set_data(data)
 
     def draw(self, data_all_antennas):
-        # Draw plots for all antennas
-        # data_all_antennas: array of raw data for each antenna
+        # Draw plots for all antennas (live update).
         if self._is_window_open:
-            if len(self._h) == 0:  # handle the first run
+            if len(self._h) == 0:  # first run
                 self._draw_first_time(data_all_antennas)
             else:
                 self._draw_next_time(data_all_antennas)
@@ -128,15 +128,35 @@ class Draw:
             self._fig.canvas.flush_events()
 
     def save(self, path: Path):
-        """Save the current figure (all antennas) to an image file."""
-        self._fig.savefig(path, dpi=150, bbox_inches="tight")
+        """
+        Save the current figure (all antennas) to an image file,
+        with no axes, ticks, labels, titles, or colorbar.
+        This produces a clean "raw" plot for ML training.
+        """
+        # Turn off axis labels, ticks, and frames
+        for ax in self._ax:
+            ax.set_axis_off()
+
+        # Remove colorbar if present
+        if self._colorbar is not None:
+            self._colorbar.remove()
+            self._colorbar = None
+
+        # Save tight, no padding around the image
+        self._fig.savefig(
+            path,
+            dpi=150,
+            bbox_inches="tight",
+            pad_inches=0
+        )
+
         print(f"Saved {path}")
 
     def close(self, event=None):
         if self.is_open():
             self._is_window_open = False
             plt.close(self._fig)
-            plt.close('all')  # Needed for Matplotlib ver: 3.4.0 and 3.4.1
+            plt.close('all')  # Needed for some Matplotlib versions
             print('Application closed!')
 
     def is_open(self):
@@ -284,7 +304,7 @@ if __name__ == '__main__':
                     dfft_dbfs = linear_to_dB(doppler.compute_doppler_map(mat, i_ant))
                     data_all_antennas.append(dfft_dbfs)
 
-                # update plot and save as image
+                # update plot and save as image (axis-free)
                 draw.draw(data_all_antennas)
                 filename = out_dir / f"{args.label}_{i:03d}.png"
                 draw.save(filename)
